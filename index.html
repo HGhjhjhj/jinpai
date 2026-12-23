@@ -171,7 +171,7 @@ footer.foot{font-size:12px;color:#9aa5b1;text-align:center;margin-top:24px;line-
 <div class="wrap">
 <header class="top">
   <h1>恒洁金牌关键岗位业绩看板</h1>
-  <div class="sub">最近更新时间：2026-12-23 09:55</div>
+  <div class="sub">最近更新时间：2026-12-23 10:11</div>
 </header>
 
 <div class="kpis" id="kpis"></div>
@@ -1062,7 +1062,22 @@ const state={tab:'summary',region:'all',area_manager:'all',person:'all',month:'a
              trRegion:'all',trArea:'all',trName:'all',wiRegion:'all'};
 function isProb(){return state.tab==='prob';}
 function allRegions(){return D.headcount.by_region.map(r=>r.region);}
-function rosterOf(){return isProb()?D.probation_roster:D.gold_people;}
+/* 见习页个人候选：见习名册 ∪ 有见习月度记录的人（含已转正/已淘汰，保留其明细可查） */
+function probRosterAll(){
+  const byName={};
+  D.probation_roster.forEach(p=>{byName[p.name]=p;});
+  D.probation_monthly.forEach(r=>{
+    if(!r.name)return;
+    if(!byName[r.name])byName[r.name]={name:r.name,region:r.region||'',area_manager:r.area_manager||''};
+    else{
+      const p=byName[r.name];
+      if(!p.region&&r.region)p.region=r.region;
+      if(!p.area_manager&&r.area_manager)p.area_manager=r.area_manager;
+    }
+  });
+  return Object.keys(byName).map(k=>byName[k]);
+}
+function rosterOf(){return isProb()?probRosterAll():D.gold_people;}
 function amOptionsForRegion(region){
   let list=rosterOf().map(p=>p.area_manager).filter(Boolean);
   if(region!=='all')list=rosterOf().filter(p=>p.region===region).map(p=>p.area_manager).filter(Boolean);
@@ -1170,8 +1185,9 @@ function renderKPIs(){
   const ann=D.gold_annual.filter(a=>a.avg_score!=null && a.avg_score>0);
   const goldPass=ann.filter(a=>a.avg_score>=80).length;
   const goldPassRate=ann.length?goldPass/ann.length:0;
-  const probElim=D.probation_roster.filter(p=>p.elim_final===1).length;
-  const probLive=Math.max(0,h.probation-probElim);
+  const probElimInRoster=D.probation_roster.filter(p=>p.elim_final===1).length;
+  const probElim=probElimTotal();   // 含历史已淘汰（郭慧/黄雅萍等）
+  const probLive=Math.max(0,h.probation-probElimInRoster);
   const kt=h.key_total||1;
   const cards=[
     {v:h.gold,l:'正式金牌',s:'占关键岗位 '+(h.gold/kt*100).toFixed(1)+'%'},
@@ -1179,7 +1195,7 @@ function renderKPIs(){
     {v:h.gold+probLive,l:'金牌梯队合计',s:'占关键岗位 '+((h.gold+probLive)/kt*100).toFixed(1)+'%'},
     {c:'k',v:h.key_total,l:'现有关键岗位总人数',s:'全国关键岗位基数'},
     {c:'gd',v:(goldPassRate*100).toFixed(0)+'%',l:'金牌月均达标率',s:'月均≥80 占比'},
-    {c:'r',v:probElim+' 人',l:'见习淘汰',s:'雷区/电商<80 一票否决 或 期满未达标'},
+    {c:'r',v:probElim+' 人',l:'见习淘汰',s:'雷区/电商<80 一票否决 或 期满未达标（含已淘汰历史人员）'},
   ];
   const host=document.getElementById('kpis');host.innerHTML='';
   cards.forEach(c=>{const d=document.createElement('div');d.className='kpi '+(c.c||'');
@@ -1189,8 +1205,9 @@ function renderKPIs(){
 /* ===================== 汇总页 ===================== */
 function renderSummary(){
   const h=D.headcount;
-  const elimCount=D.probation_roster.filter(p=>p.elim_final===1).length;
-  const probLive=Math.max(0,h.totals.probation-elimCount);
+  const elimInRoster=D.probation_roster.filter(p=>p.elim_final===1).length;
+  const elimCount=probElimTotal();   // 含历史已淘汰
+  const probLive=Math.max(0,h.totals.probation-elimInRoster);
   const ordinary=Math.max(0,(h.totals.key_total||0) - h.totals.gold - probLive);
   const elimByRegion={};
   D.probation_roster.filter(p=>p.elim_final===1).forEach(p=>{elimByRegion[p.region]=(elimByRegion[p.region]||0)+1;});
@@ -1210,6 +1227,7 @@ function renderSummary(){
       '<span style="font-size:13px;color:var(--sub);width:58px;text-align:right">'+pct+'%</span>'+
       '</div>';});
   info+='<div style="border-top:1px solid var(--line);margin-top:12px;padding-top:9px;display:flex;justify-content:space-between;font-size:13.5px;color:var(--sub)"><span>合计</span><span><b style="color:var(--ink);font-size:15px">'+tot+'</b> 人</span></div>';
+  if(elimCount>0)info+='<div style="display:flex;justify-content:space-between;font-size:13px;color:var(--bad);margin-top:6px"><span>见习淘汰（历史累计，不计入上方名册）</span><span><b>'+elimCount+'</b> 人</span></div>';
   document.getElementById('cPieInfo').innerHTML=info;
   const rows=h.by_region.map(r=>({label:r.region,
     segs:[{val:r.gold,color:C.brand,label:'正式'},{val:Math.max(0,r.probation-(elimByRegion[r.region]||0)),color:C.teal,label:'见习'}],
@@ -1399,7 +1417,7 @@ function renderGoldCum(){
 /* ===================== 见习页 ===================== */
 function renderProb(){
   const reg=state.region, am=state.area_manager, mon=state.month, per=state.person;
-  const personIsProb=per!=='all'&&D.probation_roster.some(x=>x.name===per);
+  const personIsProb=per!=='all'&&probRosterAll().some(x=>x.name===per);
   document.getElementById('probSec1Title').textContent = personIsProb ? '一、个人见习达成概览' : '一、见习金牌考核达成分析';
 
   // 迷你卡
@@ -1412,8 +1430,8 @@ function renderProb(){
   const rate=recs.length?done/recs.length:0;
   const avgE=recs.filter(r=>r.ecom_score!=null).length?recs.filter(r=>r.ecom_score!=null).reduce((a,r)=>a+r.ecom_score,0)/recs.filter(r=>r.ecom_score!=null).length:null;
   const inProg=D.probation_roster.filter(p=>(p.elim_final!==1)&&p.stage).length;
-  const elim=personIsProb ? (D.probation_roster.find(x=>x.name===per).elim_final===1?1:0)
-                          : D.probation_roster.filter(p=>p.elim_final===1).length;
+  const elim=personIsProb ? (probStatusByName(per).text==='考核淘汰'?1:0)
+                          : probElimTotal();
   renderMiniCards('pMini',[
     {v:(recs.length?(rate*100).toFixed(0)+'%':'—'),l:'考核达成率',c:'gd'},
     {v:elim+' 人',l:'淘汰',c:'r'},
@@ -1524,6 +1542,21 @@ function probStatusByName(name){
   if(D.gold_roster.some(g=>g.name===name)) return {text:'考核通过',cls:'tagok'};
   return {text:'考核淘汰',cls:'tagelim'};
 }
+/* 历史已淘汰见习：有见习月度记录、但已不在见习名册、也未转正式金牌（如郭慧、黄雅萍） */
+function probEliminatedHistory(){
+  const inRoster={},inGold={};
+  D.probation_roster.forEach(p=>{inRoster[p.name]=1;});
+  D.gold_roster.forEach(p=>{inGold[p.name]=1;});
+  const out={};
+  D.probation_monthly.forEach(r=>{
+    if(r.name&&!inRoster[r.name]&&!inGold[r.name])out[r.name]=1;
+  });
+  return Object.keys(out).map(n=>({name:n,region:(D.probation_monthly.find(r=>r.name===n)||{}).region||''}));
+}
+/* 见习淘汰总数 = 当前名册内淘汰 + 历史已淘汰 */
+function probElimTotal(){
+  return D.probation_roster.filter(p=>p.elim_final===1).length + probEliminatedHistory().length;
+}
 /* 在名册上打动态淘汰标记（elim=1），供 KPI / 排名 / 明细统一统计 */
 function refreshProbElim(){
   D.probation_roster.forEach(p=>{
@@ -1536,17 +1569,18 @@ function refreshProbElim(){
 function renderProbProg(){
   const host=document.getElementById('cProbProg');host.innerHTML='';
   const per=state.person, reg=state.region, am=state.area_manager;
-  const personValid = per && per!=='all' && D.probation_roster.some(x=>x.name===per);
-  const p=personValid?(D.probation_roster.find(x=>x.name===per)||{}):{};
+  const personValid = per && per!=='all' && probRosterAll().some(x=>x.name===per);
+  const p=personValid?(probRosterAll().find(x=>x.name===per)||{}):{};
   const recs=personValid?D.probation_monthly.filter(r=>r.name===per).sort((a,b)=>a.month<b.month?-1:1):[];
   const done=recs.filter(r=>r.result==='已达成').length;
 
   // 个人概览（仅选中个人时展示）
   if(personValid){
     const cc=computeProbConclusion(p,recs);
+    const curSt=probStatusByName(per);
     const box=document.createElement('div');box.className='rankbox';
-    const elimTag=p.eliminated?'<span class="tagelim">淘汰</span>':'';
-    box.innerHTML=`<div><div class="bigrank" style="color:${p.eliminated?C.bad:C.teal}">${done}/${recs.length}</div><div class="meta">累计达成月数 / 已考核月数</div></div>`+
+    const elimTag=curSt.text==='考核淘汰'?'<span class="tagelim">淘汰</span>':'';
+    box.innerHTML=`<div><div class="bigrank" style="color:${curSt.text==='考核淘汰'?C.bad:C.teal}">${done}/${recs.length}</div><div class="meta">累计达成月数 / 已考核月数</div></div>`+
       `<div class="meta">姓名：<b>${per}</b>　大区：${p.region||'—'}　区域经理：${p.area_manager||'—'}　考核阶段：${p.stage||'—'} ${elimTag}<br>`+
       `考核起始时间：<b>${p.start||'—'}</b>　考核结束时间：<b>${p.end||'—'}</b>　`+
       `最近电商得分：<b>${recs.length&&recs[recs.length-1].ecom_score!=null?fmt(recs[recs.length-1].ecom_score):'—'}</b>　`+
@@ -1554,7 +1588,7 @@ function renderProbProg(){
     host.appendChild(box);
 
     // 转正考核结论卡（个人维度）
-    const curSt=probCurrentStatus(p);
+    // curSt 已在上方按姓名统一判定（兼容名册外转正/淘汰人员）
     const statusTag = curSt.text==='考核淘汰'
       ? '<span class="tagelim">考核淘汰</span>'
       : '<span class="'+curSt.cls+'" style="font-size:15px">'+curSt.text+'</span>';
@@ -1632,12 +1666,15 @@ function renderTables(){
     const amByName={};D.gold_people.forEach(p=>{amByName[p.name]=p.area_manager||'';});
     let g=D.gold_monthly.map(m=>{
       const d=detailBy[m.name+'|'+m.month]||{};
+      const score=d.final_score!=null?d.final_score:m.score;
       return Object.assign({},d,{
         name:m.name, month:m.month,
         region:m.region||d.region||'',
         provider:m.provider||d.provider||'',
         area_manager:d.area_manager||amByName[m.name]||'',
-        final_score:d.final_score!=null?d.final_score:m.score,
+        final_score:score,
+        // 前期月份无四维明细时，按当月得分≥80判定话费补贴（达标享受/否则不享受）
+        phone_sub:d.phone_sub||(score>=80?'享受':'不享受'),
         perf_warn:m.perf_warn||d.perf_warn||'',
         duty_warn:m.duty_warn||d.duty_warn||'',
       });
@@ -1839,7 +1876,7 @@ function renderAll(){
   if(state.tab==='train'){renderTrain();}
   if(state.tab==='witness'){renderWitness();}
   document.getElementById('foot').innerHTML=
-    '本看板生成时间 '+('2026-12-23 09:55')+'。';
+    '本看板生成时间 '+('2026-12-23 10:11')+'。';
 }
 
 /* ===================== Tab 切换 ===================== */
