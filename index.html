@@ -171,7 +171,7 @@ footer.foot{font-size:12px;color:#9aa5b1;text-align:center;margin-top:24px;line-
 <div class="wrap">
 <header class="top">
   <h1>恒洁金牌关键岗位业绩看板</h1>
-  <div class="sub">最近更新时间：2026-12-23 09:39</div>
+  <div class="sub">最近更新时间：2026-12-23 09:55</div>
 </header>
 
 <div class="kpis" id="kpis"></div>
@@ -1365,9 +1365,9 @@ function renderGoldCum(){
   const scopeLabel=(reg!=='all'?('大区：'+reg):'全国')+(am!=='all'?(' · 区域经理：'+am):'');
   host.innerHTML='<div class="note" style="margin-top:0;margin-bottom:10px">累计排名以<b>全国考核</b>为准，不随大区 / 区域经理筛选变动；当前展示范围：<b>'+scopeLabel+'</b>。</div>';
   if(!disp.length){host.innerHTML+='<div class="empty">当前筛选范围内暂无已产生月均得分的金牌记录</div>';return;}
-  // 考核累计月份（每人参与考核的累计月数）
+  // 考核累计月份（每人参与考核的累计月数；按月度考核记录条数，与 valid_months 口径一致）
   const mm={};
-  D.gold_month_detail.forEach(r=>{if(r.name)mm[r.name]=(mm[r.name]||0)+1;});
+  D.gold_monthly.forEach(r=>{if(r.name)mm[r.name]=(mm[r.name]||0)+1;});
   if(per && D.gold_people.some(x=>x.name===per) && natRank[per]){
     const me=allAnn.find(a=>a.name===per);const rk=natRank[per];const p=D.gold_people.find(x=>x.name===per)||{};
     const box=document.createElement('div');box.className='rankbox';
@@ -1514,6 +1514,16 @@ function probCurrentStatus(p){
   }
   return {text:'考核中',cls:'tagwarn'};  // 考核期内一律考核中，不提前判定通过
 }
+/* 按姓名取"目前状态"：兼容不在见习名册但有月度记录的人
+   - 在见习名册 → probCurrentStatus
+   - 已转正式金牌(gold_roster) → 考核通过（已转正）
+   - 已移出名册且未转正 → 考核淘汰（如郭慧、黄雅萍） */
+function probStatusByName(name){
+  const p=D.probation_roster.find(x=>x.name===name);
+  if(p) return probCurrentStatus(p);
+  if(D.gold_roster.some(g=>g.name===name)) return {text:'考核通过',cls:'tagok'};
+  return {text:'考核淘汰',cls:'tagelim'};
+}
 /* 在名册上打动态淘汰标记（elim=1），供 KPI / 排名 / 明细统一统计 */
 function refreshProbElim(){
   D.probation_roster.forEach(p=>{
@@ -1615,7 +1625,23 @@ function renderTables(){
   const reg=state.region, am=state.area_manager, mon=state.month, per=state.person;
   const scoped = reg!=='all'||am!=='all'||per!=='all';   // 施加了大区/区域经理/个人任一筛选
   if(state.tab==='gold'){
-    let g=D.gold_month_detail.slice();
+    // 融合视图：以 gold_monthly 的累计所有月份为行，按 name+month 补上四维明细(gold_month_detail)
+    // 这样筛选个人时可展示其累计所有考核月；有四维的月份显示完整维度，其余显示得分
+    const detailBy={};
+    D.gold_month_detail.forEach(d=>{detailBy[d.name+'|'+d.month]=d;});
+    const amByName={};D.gold_people.forEach(p=>{amByName[p.name]=p.area_manager||'';});
+    let g=D.gold_monthly.map(m=>{
+      const d=detailBy[m.name+'|'+m.month]||{};
+      return Object.assign({},d,{
+        name:m.name, month:m.month,
+        region:m.region||d.region||'',
+        provider:m.provider||d.provider||'',
+        area_manager:d.area_manager||amByName[m.name]||'',
+        final_score:d.final_score!=null?d.final_score:m.score,
+        perf_warn:m.perf_warn||d.perf_warn||'',
+        duty_warn:m.duty_warn||d.duty_warn||'',
+      });
+    });
     if(reg!=='all')g=g.filter(r=>r.region===reg);
     if(am!=='all')g=g.filter(r=>r.area_manager===am);
     if(per!=='all')g=g.filter(r=>r.name===per);
@@ -1661,9 +1687,9 @@ function renderTables(){
         note='<div class="note">未筛选时默认展示最新考核月：'+latest+'（筛选大区 / 区域经理 / 个人将展示全部考核月；选择「月份」可聚焦单月）。</div>'; }
     }
     p.sort((a,b)=>(a.month<b.month?-1:1)||(a.name<b.name?-1:1));
-    let html='<table><thead><tr><th>月份</th><th>姓名</th><th>大区</th><th>区域经理</th><th>所属服务商</th><th>服务商考评(奖励/≥90)</th><th>电商考评得分</th><th>雷区</th><th>考核结果</th><th>目前状态</th></tr></thead><tbody>';
-    p.forEach(r=>{const done=r.result==='已达成';const elim=r.eliminated;const ro=D.probation_roster.find(x=>x.name===r.name)||{};
-      const cs=probCurrentStatus(ro);
+    let html='<table><thead><tr><th>月份</th><th>姓名</th><th>大区</th><th>区域经理</th><th>所属服务商</th><th>服务商考评(奖励/≥90)</th><th>电商考评得分</th><th>雷区</th><th>当月考核结果</th><th>目前状态</th></tr></thead><tbody>';
+    p.forEach(r=>{const done=r.result==='已达成';const elim=r.eliminated;
+      const cs=probStatusByName(r.name);
       const statusCell = cs.text==='考核淘汰'
         ? '<span class="tagelim">'+cs.text+'</span>'
         : '<span class="'+cs.cls+'">'+cs.text+'</span>';
@@ -1813,7 +1839,7 @@ function renderAll(){
   if(state.tab==='train'){renderTrain();}
   if(state.tab==='witness'){renderWitness();}
   document.getElementById('foot').innerHTML=
-    '本看板生成时间 '+('2026-12-23 09:39')+'。';
+    '本看板生成时间 '+('2026-12-23 09:55')+'。';
 }
 
 /* ===================== Tab 切换 ===================== */
